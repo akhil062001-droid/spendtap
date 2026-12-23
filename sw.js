@@ -1,6 +1,6 @@
 // SpendTap offline support: the app works without internet after the first visit.
 // Bump VERSION whenever you upload a new index.html so phones pick up the update.
-const VERSION = 'spendtap-v6';
+const VERSION = 'spendtap-v7.3';
 const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
