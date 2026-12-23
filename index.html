@@ -159,6 +159,7 @@ nav.tabs button b{font-weight:600}
 .hint{font-size:13px;color:var(--muted);margin:8px 6px 14px}
 .btn{display:block;width:100%;text-align:center;padding:15px;border-radius:18px;background:var(--card);font-weight:650;color:var(--text);margin-bottom:10px}
 .card .btn{background:var(--card2)}
+.btn.ghost{background:none;color:var(--muted)}
 .btn.primary,.card .btn.primary{background:var(--accent);color:var(--on-accent)}
 .btn.danger{color:var(--red)}
 .btn:disabled{opacity:.45}
@@ -204,9 +205,11 @@ code.url{display:block;word-break:break-all;background:var(--card2);border-radiu
 .segs{display:flex;flex-wrap:wrap;gap:6px 5px;margin:10px -4px 0}
 .segs .chip{padding:9px 11px;font-size:13.5px}
 .goal{padding:16px}
-.scanner{position:relative;width:100%;max-width:420px;margin:4px auto 12px;aspect-ratio:1;border-radius:26px;overflow:hidden;background:#000}
-.scanner video{width:100%;height:100%;object-fit:cover;display:block}
-.scanner i{position:absolute;inset:14%;border:3px solid var(--accent);border-radius:24px;pointer-events:none}
+.rdrop{border:1.5px dashed var(--muted);border-radius:22px;padding:34px 18px}
+.rdrop svg{width:34px;height:34px;display:block;margin:0 auto 10px}
+.rpic{margin:0 0 10px;text-align:center}.rpic summary{color:var(--link);font-size:14.5px;font-weight:550;padding:10px}
+.rpic img{max-width:100%;max-height:60vh;border-radius:18px}.rpic.big img{max-height:42vh}
+.banner.warn{box-shadow:inset 0 0 0 1.5px var(--orange)}
 .pay-hero{text-align:center;padding:18px 10px 20px}
 .pay-hero b{font-size:20px;font-family:var(--num)}
 #lock{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center}
@@ -263,7 +266,7 @@ table.prev tr:last-child td{border-bottom:0}
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></symbol>
 <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
 <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></symbol>
-<symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></symbol>
 <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4l2.5 5.1 5.5.8-4 3.9.9 5.5-4.900-2.600-4.900 2.600.9-5.500-4-3.900 5.500-.8z"/></symbol>
 <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M5 20h14"/></symbol>
@@ -378,7 +381,7 @@ function freshData() {
     settings: {
       currency: 'INR', overallBudget: 0, lastBackup: null, lastAccount: null, alerts: {}, setupSeen: false, usage: {}, setupDone: {}, setupHidden: false,
       weeklyBudget: 0, overallRollover: false, theme: 'auto', accent: '#FFC02E', textSize: 1, pinHash: null, lockAfter: 1,
-      noSpendDays: {}, pendingPay: null, upiApp: 'gpay', payees: [], filtersOpen: false,
+      noSpendDays: {}, filtersOpen: false,
     },
   };
 }
@@ -574,6 +577,7 @@ async function addEntry(data, { silent = false } = {}) {
     acc: data.acc || null, toAcc: data.toAcc || null, note: data.note || '',
     date: data.date || new Date().toISOString(), source: data.source || 'app', photo: !!data.photoData, ts: Date.now(),
   };
+  if (data.ref) e.ref = data.ref;      // UPI transaction ID, so the same payment isn't added twice
   D.entries.push(e);
   if (data.photoData) await Store.put('photos', e.id, data.photoData);
   if (e.acc && e.source !== 'sms') D.settings.lastAccount = e.acc;   // bank messages don't change your usual account
@@ -637,7 +641,11 @@ async function handleLink() {
     return doAdd();
   }
 
-  if (p.has('pay')) { render(); return openPay(); }
+  if (p.has('receipt')) {   // text of a payment picture, sent by the Share menu shortcut
+    markUsed('share'); await saveData(); render();
+    return openReceipt(p.get('receipt'));
+  }
+  if (p.has('pay')) { render(); return openReceipt(); }
 
   if (p.has('add')) {
     const kind = ['income', 'transfer'].includes(p.get('type')) ? p.get('type') : 'expense';
@@ -916,6 +924,7 @@ function entryRow(e) {
   else subParts.push(a?.name || 'No account');
   subParts.push(new Date(e.date).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }));
   if (e.source === 'sms') subParts.push('SMS');
+  if (e.source === 'receipt') subParts.push('UPI');
   if (e.source === 'siri') subParts.push('Siri');
   return `<button class="row" data-a="edit" data-id="${e.id}">
     <div class="ico" style="background:${color}26">${esc(icon)}</div>
@@ -1397,6 +1406,7 @@ const SETUP_ITEMS = [
   { key: 'backtap', icon: '👆', title: 'Back Tap', what: 'Double-tap the back of your iPhone to open the Add screen.' },
   { key: 'sms', icon: '💬', title: 'Bank SMS auto-log', what: 'Every “debited / spent / sent Rs” SMS is logged with amount, shop, category and account.' },
   { key: 'reminder', icon: '⏰', title: 'Nightly reminder', what: 'A 9 PM nudge to log anything you missed. One tap opens the Add screen.' },
+  { key: 'share', icon: '🧾', title: 'Share a payment', what: 'After paying in any UPI app, tap Share › Log to SpendTap. The amount, name and date are filled in for you to check.' },
 ];
 
 function setupProgress() {
@@ -1457,14 +1467,19 @@ ${base}#sms=MESSAGE`,
 1. Show a menu with the prompt "Did you log all today's spends? 💸" with options "Add now" and "All done".
 2. If I choose "Add now", open this URL in Safari: ${base}#add&from=reminder
 3. If I choose "All done", do nothing.`,
+    share: `Name this shortcut "Log to SpendTap". Show it in the Share Sheet and let it receive Images and Text. If there is no input, get the clipboard.
+1. If the input is an image, extract the text from that image. If the input is text, use it as it is.
+2. URL-encode the text from step 1.
+3. Open this URL in Safari, putting the URL-encoded text in place of PAYMENT:
+${base}#receipt=PAYMENT`,
   };
 }
 
-function openSetup() {
+function openSetup(jumpTo = null) {
   D.settings.setupSeen = true; saveData();
   const base = appURL();
   const prompts = setupPrompts();
-  const links = { siriLink: `${base}#add&save=1&amount=AMOUNT&cat=CATEGORY&note=NOTE&acc=ACCOUNT`, add: `${base}#add`, sms: `${base}#sms=MESSAGE`, reminderLink: `${base}#add&from=reminder`, cats: cats('expense').map(c => c.name).join('\n') };
+  const links = { siriLink: `${base}#add&save=1&amount=AMOUNT&cat=CATEGORY&note=NOTE&acc=ACCOUNT`, add: `${base}#add`, sms: `${base}#sms=MESSAGE`, reminderLink: `${base}#add&from=reminder`, share: `${base}#receipt=PAYMENT`, cats: cats('expense').map(c => c.name).join('\n') };
   const s = openSheet({ title: 'Quick logging', left: 'Close', full: true });
 
   const section = (i, body, manual) => {
@@ -1507,7 +1522,7 @@ function openSetup() {
   function draw() {
     const prog = setupProgress();
     s.body.innerHTML = `
-      <div class="banner ${prog.done === prog.total ? 'green' : ''}">${prog.done === prog.total ? '🎉 All 4 quick-logging methods are set up. You won’t forget a spend now!' : `⚡️ <b>${prog.done} of ${prog.total}</b> set up. Each one turns ✅ automatically the first time a spend comes in through it.`}</div>
+      <div class="banner ${prog.done === prog.total ? 'green' : ''}">${prog.done === prog.total ? '🎉 All ${prog.total} quick-logging methods are set up. You won’t forget a spend now!' : `⚡️ <b>${prog.done} of ${prog.total}</b> set up. Each one turns ✅ automatically the first time a spend comes in through it.`}</div>
       <div class="card">${setupStatusRows(true)}</div>
 
       ${section(SETUP_ITEMS[0], `<p class="mini">Try: “Hey Siri, add expense” → “two fifty” → Food → “skip” → Cash.</p>`, `
@@ -1542,6 +1557,16 @@ function openSetup() {
           <li>Paste the link above into the <b>URL</b> field.</li>
         </ol>`)}
 
+      ${section(SETUP_ITEMS[4], `<p class="mini">In your UPI app, open the finished payment › <b>Share</b> › scroll down › <b>Log to SpendTap</b>. If you don’t see it, tap <b>Edit Actions</b> at the bottom and add it. It works from a screenshot too.</p>
+        <button class="btn" id="testshare">🧪 Test with a sample payment (nothing is saved)</button>`, `
+        <ol class="steps mini">
+          <li>Shortcuts › <b>+</b> › action <b>Extract Text from Image</b>.</li>
+          <li>Tap <b>ⓘ</b> › turn on <b>Show in Share Sheet</b>. At the top, choose to receive <b>Images</b>, and set the action’s image to <b>Shortcut Input</b>.</li>
+          <li>Action <b>URL Encode</b> › <b>Text from Image</b>.</li>
+          <li><b>Text</b> with:<code class="url">${esc(links.share)}</code><button class="chip" data-copy="share">Copy link</button> replacing PAYMENT with <i>URL Encoded Text</i>.</li>
+          <li><b>Open URLs</b> › name the shortcut <b>Log to SpendTap</b>.</li>
+        </ol>`)}
+
       <label style="display:flex;gap:10px;align-items:center;margin:16px 4px;font-size:14px" class="muted"><input type="checkbox" id="hidebanner" ${D.settings.setupHidden ? 'checked' : ''}> Don’t show the setup reminder on the Home tab</label>`;
   }
 
@@ -1556,6 +1581,10 @@ function openSetup() {
       catch { const t = document.createElement('textarea'); t.value = text; s.body.appendChild(t); t.select(); try { document.execCommand('copy'); toast('Copied ✔︎'); } catch { toast('Couldn’t copy — long-press the text to copy it.'); } t.remove(); }
       return;
     }
+    if (ev.target.closest('#testshare')) {
+      s.close();
+      return openReceipt(`To Ravi Tea Stall\n₹120\nCompleted\n${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`);
+    }
     if (ev.target.closest('#testsms')) {
       s.close();
       location.hash = 'test=1&sms=' + encodeURIComponent('Rs.250.00 debited from A/c XX1234 on ' + new Date().toLocaleDateString('en-IN') + ' to VPA swiggy@icici (UPI Ref 123456789)');
@@ -1567,6 +1596,7 @@ function openSetup() {
     if (ev.target.id === 'hidebanner') { D.settings.setupHidden = ev.target.checked; await saveData(); render(); }
   });
   draw();
+  if (jumpTo) $('#setup-' + jumpTo, s.body)?.scrollIntoView({ block: 'start' });
 }
 
 function openSettings() {
@@ -1593,7 +1623,7 @@ function openSettings() {
       <div class="card" style="padding:12px 14px"><label class="field" style="margin:0"><span>Currency</span><select id="cur">${currencies.map(c => `<option ${st.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>
       <h2 style="margin-left:4px">Danger zone</h2>
       <button class="btn danger" id="wipe">Delete all data</button>
-      <p class="hint">SpendTap web app · data stays on this device · v5</p>`;
+      <p class="hint">SpendTap web app · data stays on this device · v6</p>`;
   }
   s.body.addEventListener('click', async ev => {
     const t = ev.target;
@@ -1629,7 +1659,7 @@ function ensureV4() {
   for (const k of ['favs', 'recurring', 'goals', 'bills', 'loans']) if (!Array.isArray(D[k])) D[k] = [];
   D.settings = Object.assign({
     weeklyBudget: 0, overallRollover: false, theme: 'auto', accent: '#FFC02E', textSize: 1,
-    pinHash: null, lockAfter: 1, noSpendDays: {}, pendingPay: null, upiApp: 'gpay', payees: [], filtersOpen: false,
+    pinHash: null, lockAfter: 1, noSpendDays: {}, filtersOpen: false,
   }, D.settings);
   if (D.settings.look !== 5) { if (D.settings.accent === '#0E9F6E') D.settings.accent = '#FFC02E'; D.settings.look = 5; }   // new look: move the old default colour over once
 }
@@ -1768,8 +1798,6 @@ function heroCard(isNow, list) {
 function attentionItems() {
   const items = [];
   const today = startOfDay(new Date());
-  const pp = D.settings.pendingPay;
-  if (pp && D.entries.some(e => e.id === pp.id)) items.push({ icon: '⏳', text: `Did your ${fmt(pp.amount)} payment to ${pp.name} go through?`, acts: [['Yes', 'pay-yes'], ['No', 'pay-no']] });
   for (const r of dueRecurring().filter(r => !r.auto)) items.push({ icon: '🔁', text: `${r.note || cat(r.cat)?.name || 'Recurring'} ${fmt(r.amount)} — due ${fmtDay(fromKey(r.next))}`, acts: [['Add', 'rec-add', r.id], ['Skip', 'rec-skip', r.id]] });
   for (const b of D.bills) {
     const n = billNext(b);
@@ -1795,21 +1823,11 @@ function noticeCard(all) {
 }
 function quickRow() {
   return `<div class="chips quick">
-    <button class="chip pay" data-a="pay">${icon('scan')}Pay & log</button>
+    <button class="chip pay" data-a="receipt">${icon('image')}Add from payment</button>
     ${D.favs.map(f => `<button class="chip" data-a="fav" data-id="${f.id}">${esc(f.emoji || cat(f.cat)?.emoji || '⭐')} ${esc(f.label)}${f.amount ? ' · ' + fmt(f.amount) : ''}</button>`).join('')}
     <button class="chip ghost" data-a="favs">${D.favs.length ? 'Edit' : 'Add a favourite'}</button></div>`;
 }
 
-/* ---------- Pay & log (UPI) ---------- */
-const UPI_APPS = {
-  gpay: { name: 'Google Pay', scheme: 'tez://upi/pay' },
-  phonepe: { name: 'PhonePe', scheme: 'phonepe://pay' },
-  paytm: { name: 'Paytm', scheme: 'paytmmp://pay' },
-  bhim: { name: 'BHIM', scheme: 'bhim://upi/pay' },
-  cred: { name: 'CRED', scheme: 'credpay://upi/pay' },
-  other: { name: 'Other UPI app', scheme: 'upi://pay' },
-};
-let jsqrLoading;
 function loadScript(src, test) {
   if (test()) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -1819,208 +1837,339 @@ function loadScript(src, test) {
     document.head.appendChild(s);
   });
 }
-const loadQR = () => jsqrLoading || (jsqrLoading = loadScript('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', () => !!window.jsQR).catch(e => { jsqrLoading = null; throw e; }));
-// Live scanner: point the camera at a QR, no photo needed. onCode returns true when the code was usable.
-async function openScanner({ onCode, onFail, onPhoto }) {
-  let stream = null, timer = null, over = false, lastBad = '';
-  const s = openSheet({ title: 'Scan QR', left: 'Cancel', full: true, onClose: stop, html: `
-    <div class="scanner"><video playsinline muted autoplay></video><i></i></div>
-    <p class="hint" id="scanmsg" style="text-align:center" role="status">Starting the camera…</p>
-    <button class="btn" id="scanphoto">Use a saved photo instead</button>` });
-  const msg = t => { const m = $('#scanmsg', s.body); if (m) m.textContent = t; };
-  const onHide = () => { if (document.visibilityState === 'hidden') s.close(); };
-  function stop() { over = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onHide); if (stream) stream.getTracks().forEach(t => t.stop()); }
-  $('#scanphoto', s.body).onclick = () => { s.close(); onPhoto(); };
-  try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser can’t scan live. Use a photo of the QR instead.');
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
-    if (over) return stop();
-    document.addEventListener('visibilitychange', onHide);
-    const v = $('video', s.body);
-    v.srcObject = stream;
-    await Promise.all([v.play().catch(() => {}), loadQR()]);
-    if (over) return;
-    msg('Point the camera at the QR code');
-    const c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
-    const tick = () => {
-      if (over) return;
-      if (v.readyState >= 2 && v.videoWidth) {
-        // read the middle square, which is what the frame on screen shows
-        const side = Math.min(v.videoWidth, v.videoHeight), size = Math.min(640, side);
-        c.width = c.height = size;
-        ctx.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, 0, 0, size, size);
-        const hit = jsQR(ctx.getImageData(0, 0, size, size).data, size, size, { inversionAttempts: 'attemptBoth' });
-        if (hit && hit.data && hit.data !== lastBad) {
-          if (onCode(hit.data)) return s.close();
-          lastBad = hit.data; msg('That QR isn’t a UPI payment code. Try another one.');
-        }
+
+/* ---------- Add from a payment picture (Google Pay, PhonePe, Paytm…) ---------- */
+const Receipt = {
+  NUM: '(\\d{1,3}(?:,\\d{2,3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)',
+  MONTHS: ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'],
+  num(t) { const v = parseFloat(String(t).replace(/,/g, '')); return v > 0 && v < 1e7 ? v : null; },
+  // "Rupees One Hundred Twenty Only" (Paytm and some others print this)
+  words(text) {
+    const m = text.toLowerCase().match(/rupees\s+([a-z\s-]+?)\s+only/);
+    if (!m) return null;
+    const one = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+    let total = 0, cur = 0;
+    for (const w of m[1].split(/[\s-]+/)) {
+      if (one[w]) cur += one[w];
+      else if (w === 'hundred') cur = (cur || 1) * 100;
+      else if (w === 'thousand') { total += (cur || 1) * 1000; cur = 0; }
+      else if (w === 'lakh' || w === 'lakhs') { total += (cur || 1) * 1e5; cur = 0; }
+      else if (w !== 'and') return null;            // paise or a misread word: don't guess
+    }
+    return total + cur || null;
+  },
+  // tall = numbers found in the picture with their height; the amount is the biggest one on screen
+  amount(lines, text, tall) {
+    const skip = /cashback|reward|won|balance|\bfee\b|convenience|saved|limit/i;
+    const words = this.words(text);
+    if (words) return { amount: words, sure: true };
+    const re = new RegExp('(?:₹|\\brs\\.?|\\binr)\\s*' + this.NUM, 'i');
+    for (const l of lines) { const m = !skip.test(l) && l.match(re); if (m && this.num(m[1])) return { amount: this.num(m[1]), sure: true }; }
+    const big = (tall || []).filter(x => this.num(x.t)).sort((a, b) => b.h - a.h)[0];
+    let t = big?.t;
+    if (!t) { const alone = new RegExp('^[^\\d\\s]{0,2}\\s*' + this.NUM + '$'); for (const l of lines) { const m = l.match(alone); if (m && m[1].replace(/\D/g, '').length <= 7) { t = m[1]; break; } } }
+    if (!t) return { amount: null, sure: false };
+    // the ₹ sign is sometimes read as a digit stuck to the front: offer the number without it
+    const rest = t.slice(1).replace(/^,/, '');
+    return { amount: this.num(t), sure: false, alt: /^[1-9]/.test(rest) ? this.num(rest) : null };
+  },
+  date(text) {
+    const now = new Date();
+    let y, mo, d, m;
+    if ((m = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?[\s-]*('?\d{4}|'\d{2})?/i))) { d = +m[1]; mo = m[2]; y = m[3]; }
+    else if ((m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?/i))) { d = +m[2]; mo = m[1]; y = m[3]; }
+    else if ((m = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/))) { d = +m[1]; mo = +m[2] - 1; y = m[3]; }
+    if (!m) return null;
+    if (typeof mo === 'string') mo = this.MONTHS.indexOf(mo.toLowerCase());
+    y = y ? +String(y).replace(/\D/g, '') : now.getFullYear();
+    if (y < 100) y += 2000;
+    const tm = text.match(/\b(\d{1,2})[:.](\d{2})(?::\d{2})?\s*([ap])\.?\s*m\b/i) || text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    let h = 12, mi = 0;
+    if (tm) { h = +tm[1]; mi = +tm[2]; if (tm[3]) h = (h % 12) + (tm[3].toLowerCase() === 'p' ? 12 : 0); }
+    const out = new Date(y, mo, d, h, mi);
+    if (out.getMonth() !== mo || out.getDate() !== d) return null;
+    if (out > now && !text.match(/\b20\d\d\b/)) out.setFullYear(y - 1);          // no year printed: it can't be in the future
+    if (sameDay(out, now) && out > now) return now;
+    return out > now || now - out > 3 * 366 * 864e5 ? null : out;
+  },
+  payee(lines, received) {
+    const tidy = v => v.replace(new RegExp('[^\\w\\s]?\\s*(?:₹|rs\\.?)\\s*[\\d,.]+.*$', 'i'), '').replace(/\s+[^\sA-Za-z]?[\d,]+(?:\.\d+)?$/, '').replace(/[^\p{L}\p{N}&.'()\-\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const good = v => v && /[A-Za-z]{2}/.test(v) && v.length <= 60 && !/^(successful|completed|bank|upi|transaction|details|a\/c|account|your|you)\b/i.test(v);
+    const mark = received ? /^\W*(?:received from|from|paid by)\b\s*:?\s*(.*)$/i : /^\W*(?:paid to|sent to|money sent to|payment to|paying|transfer(?:red)? to|to)\b\s*:?\s*(.*)$/i;
+    let name = null, vpa = null;
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(mark);
+      if (!m) continue;
+      const v = [m[1], lines[i + 1] || ''].map(x => x.includes('@') ? '' : tidy(x)).find(good);
+      if (!name && v) name = v;
+      if (!vpa) for (const l of lines.slice(i, i + 5)) { if (i !== lines.indexOf(l) && /^\W*(from|debited)/i.test(l)) break; const u = l.match(/([\w.\-]{2,})@([a-z]{2,})/i); if (u) { vpa = u[0]; break; } }
+      if (name && vpa) break;
+    }
+    if (!vpa) for (let i = 0; i < lines.length; i++) {        // no “Paid to” line found: first UPI ID that isn’t yours
+      const u = lines[i].match(/([\w.\-]{2,})@([a-z]{2,})/i);
+      if (u && !/from|debited/i.test(`${lines[i - 2] || ''} ${lines[i - 1] || ''} ${lines[i]}`)) { vpa = u[0]; break; }
+    }
+    if (!name && vpa && !/^\d+$/.test(vpa.split('@')[0])) name = vpa.split('@')[0].replace(/[\d._-]+/g, ' ').trim().replace(/(^| )\p{L}/gu, c => c.toUpperCase());
+    if (name && name === name.toUpperCase()) name = name.toLowerCase().replace(/(^|[\s.(-])\p{L}/gu, c => c.toUpperCase());
+    return { name: name ? name.slice(0, 40) : '', vpa };
+  },
+  parse(raw, tall) {
+    const text = String(raw || '').replace(/\r/g, '');
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const received = /\b(received from|you received|money received|payment received|credited to your|paid by)\b/i.test(text);
+    const status = /\b(failed|declined|unsuccessful|cancell?ed|not been debited|not debited)\b/i.test(text) ? 'failed'
+      : /\b(pending|processing|in progress)\b/i.test(text) ? 'pending' : 'ok';
+    const flat = text.replace(/\s+/g, ' ');
+    const ref = (flat.match(/(?:utr|upi (?:transaction|ref(?:erence)?|txn)[^\d]{0,14}|ref(?:erence)?\.? ?(?:no|id|number)?)[^\dA-Za-z]{0,4}(\d{12})\b/i) || flat.match(/(?<!\d)(\d{12})(?!\d)/) || [])[1] || null;
+    return { ...this.amount(lines, text, tall), ...this.payee(lines, received), date: this.date(flat), ref, status, received, text };
+  },
+  duplicate(r) {
+    if (r.ref) { const e = D.entries.find(x => x.ref === r.ref); if (e) return { e, exact: true }; }
+    const t = (r.date || new Date()).getTime();
+    const e = r.amount && D.entries.find(x => x.amount === r.amount && !(x.ref && r.ref) && x.kind !== 'transfer' && Math.abs(new Date(x.date) - t) < 15 * 60000);
+    return e ? { e, exact: false } : null;
+  },
+};
+
+// The reader doesn't know the ₹ sign and turns it into a digit or a letter. So find the amount on the picture,
+// compare its first shape with ₹ and the digits, and read the rest again on its own.
+const Rupee = {
+  W: 20, H: 28, shapes: null,
+  // ink cells of a glyph, stretched to a small grid
+  grid(px, w, b) {
+    const g = new Float32Array(this.W * this.H), bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1;
+    for (let j = 0; j < this.H; j++) for (let i = 0; i < this.W; i++) {
+      let n = 0, t = 0;
+      for (let y = Math.floor(b.y0 + j * bh / this.H), ye = Math.max(y + 1, Math.floor(b.y0 + (j + 1) * bh / this.H)); y < ye; y++)
+        for (let x = Math.floor(b.x0 + i * bw / this.W), xe = Math.max(x + 1, Math.floor(b.x0 + (i + 1) * bw / this.W)); x < xe; x++) { n += px[(y * w + x) * 4] < 140 ? 1 : 0; t++; }
+      g[j * this.W + i] = n / t;
+    }
+    return g;
+  },
+  // shapes standing next to each other in a strip of the picture, left to right
+  glyphs(px, w, x0, x1, y0, y1) {
+    const out = []; let cur = null;
+    for (let x = x0; x <= x1; x++) {
+      let top = -1, bot = -1;
+      for (let y = y0; y <= y1; y++) if (px[(y * w + x) * 4] < 140) { if (top < 0) top = y; bot = y; }
+      if (top >= 0) { cur = cur || { x0: x, x1: x, y0: top, y1: bot }; cur.x1 = x; cur.y0 = Math.min(cur.y0, top); cur.y1 = Math.max(cur.y1, bot); }
+      else if (cur) { out.push(cur); cur = null; }
+    }
+    if (cur) out.push(cur);
+    return out;
+  },
+  learn() {
+    if (this.shapes) return this.shapes;
+    const c = document.createElement('canvas'); c.width = c.height = 160;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    this.shapes = [];
+    for (const font of ['400 100px system-ui,sans-serif', '600 100px system-ui,sans-serif', '400 100px Arial,sans-serif', '700 100px Arial,sans-serif']) for (const ch of '₹0123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghkmnopqrstuvwxyz') {
+      x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 160); x.fillStyle = '#000'; x.font = font; x.fillText(ch, 30, 120);
+      const px = x.getImageData(0, 0, 160, 160).data;
+      const g = this.glyphs(px, 160, 0, 159, 0, 159);
+      if (g.length) this.shapes.push({ ch, g: this.grid(px, 160, { x0: g[0].x0, x1: g[g.length - 1].x1, y0: Math.min(...g.map(k => k.y0)), y1: Math.max(...g.map(k => k.y1)) }) });
+    }
+    return this.shapes;
+  },
+  name(px, w, b) {
+    const ratio = (b.x1 - b.x0 + 1) / (b.y1 - b.y0 + 1);
+    if (ratio < .15 || ratio > 1.3) return ratio < .4 ? '1' : '';
+    const g = this.grid(px, w, b);
+    let best = { d: 1e9 };
+    for (const s of this.learn()) { let d = 0; for (let i = 0; i < g.length; i++) d += Math.abs(g[i] - s.g[i]); if (d < best.d) best = { d, ch: s.ch }; }
+    return best.d < g.length * .3 ? best.ch : '';
+  },
+  is(px, w, b) { return this.name(px, w, b) === '₹'; },
+  // every "₹ then a digit" on the picture, tallest first
+  find(px, w, h) {
+    const rows = [], out = [];
+    let y0 = -1;
+    for (let y = 0; y <= h; y++) {
+      let ink = false;
+      if (y < h) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4] < 140) { ink = true; break; }
+      if (ink && y0 < 0) y0 = y;
+      else if (!ink && y0 >= 0) { if (y - y0 >= 22 && y - y0 < h / 5) rows.push([y0, y - 1]); y0 = -1; }
+    }
+    for (const [a, b] of rows) {
+      const gl = this.glyphs(px, w, 0, w - 1, a, b);
+      if (gl.length > 80) continue;
+      for (let i = 0; i < gl.length - 1; i++) {
+        const k = gl[i], hh = k.y1 - k.y0 + 1;
+        if (hh < 22 || !this.is(px, w, k) || !/[0-9OolISB]/.test(this.name(px, w, gl[i + 1]) || ' ')) continue;
+        let e = i + 1;
+        const tall = gl[i + 1].y1 - gl[i + 1].y0 + 1;
+        while (e < gl.length - 1 && gl[e + 1].x0 - gl[e].x1 < tall * .45) e++;
+        out.push({ x0: gl[i + 1].x0, x1: gl[e].x1, y0: a, y1: b, h: tall });
       }
-      timer = setTimeout(tick, 120);
-    };
-    tick();
-  } catch (e) {
-    if (over) return;
-    s.close();
-    onFail(e.name === 'NotAllowedError' ? 'Camera is blocked. On iPhone: tap the page menu in Safari’s address bar › Website Settings › Camera › Allow. Or use “QR from photo”.'
-      : e.name === 'NotFoundError' ? 'No camera found. Use “QR from photo”.' : e.message || 'Couldn’t start the camera. Use “QR from photo”.');
-  }
-}
-async function decodeQR(file) {
-  await loadQR();
+    }
+    return out.sort((p, q) => q.h - p.h);
+  },
+};
+
+// Sharpen up a screenshot for reading: right size, grey, and dark screens turned light
+async function readPicture(file, onProgress) {
   const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not open that photo.')); i.src = url; });
-    for (const max of [1000, 1600, 700, 2400]) {
-      const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.naturalWidth * sc)); c.height = Math.max(1, Math.round(img.naturalHeight * sc));
-      const ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      const r = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
-      if (r && r.data) return r.data;
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Couldn’t open that picture.')); i.src = url; });
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const sc = Math.min(3, Math.max(0.3, 1300 / w), Math.sqrt(6e6 / (w * h)));
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const im = ctx.getImageData(0, 0, c.width, c.height), px = im.data;
+    let tot = 0;
+    for (let i = 0; i < px.length; i += 4) { const g = px[i] * .3 + px[i + 1] * .59 + px[i + 2] * .11; px[i] = px[i + 1] = px[i + 2] = g; tot += g; }
+    if (tot / (px.length / 4) < 110) for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = 255 - px[i];
+    ctx.putImageData(im, 0, 0);
+    await loadTesseract();
+    const { data } = await Tesseract.recognize(c, 'eng', { logger: m => { if (m.status === 'recognizing text') onProgress(m.progress); } });
+    const isDate = x => /[:/]/.test(x.text) || /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(x.line?.text || '');
+    const spots = (data.words || []).filter(x => /\d/.test(x.text) && !isDate(x) && x.text.replace(/\D/g, '').length <= 8)
+      .map(x => ({ x, h: x.bbox.y1 - x.bbox.y0 })).sort((p, q) => q.h - p.h).slice(0, 3);
+    const boxes = Rupee.find(px, c.width, c.height).slice(0, 3);
+    if (!boxes.length) for (const { x: word, h } of spots) {      // e.g. a round photo beside the amount: look near each number
+      const y0 = Math.max(0, word.bbox.y0 - Math.round(h * .12)), y1 = Math.min(c.height - 1, word.bbox.y1 + Math.round(h * .12));
+      const row = Rupee.glyphs(px, c.width, Math.max(0, word.bbox.x0 - Math.round(h * 3)), Math.min(c.width - 1, word.bbox.x1 + Math.round(h * 3)), y0, y1);
+      const ru = row.findIndex(k => k.y1 - k.y0 > h * .4 && Rupee.is(px, c.width, k));
+      if (ru < 0 || ru === row.length - 1) continue;
+      let e = ru + 1;
+      while (e < row.length - 1 && row[e + 1].x0 - row[e].x1 < h * .45) e++;
+      boxes.push({ x0: row[ru + 1].x0, x1: row[e].x1, y0, y1, h });
     }
-    return null;
+    const got = Receipt.parse(data.text, spots.filter(q => q.h > c.height * .02).map(({ x, h }) => ({ t: (x.text.match(new RegExp('^[^\\d]{0,2}' + Receipt.NUM + '$')) || [])[1], h })).filter(x => x.t));
+    if (boxes.length && !Receipt.words(got.text)) {
+      const wk = await Tesseract.createWorker('eng');
+      try {
+        await wk.setParameters({ tessedit_char_whitelist: '0123456789.,', tessedit_pageseg_mode: '7' });
+        for (const q of boxes) {
+          const cw = q.x1 - q.x0 + 1, ch = q.y1 - q.y0 + 1, z = 48 / ch;
+          const n = document.createElement('canvas'); n.width = Math.round(cw * z) + 60; n.height = 108;
+          const nx = n.getContext('2d'); nx.fillStyle = '#fff'; nx.fillRect(0, 0, n.width, n.height);
+          nx.imageSmoothingQuality = 'high'; nx.drawImage(c, q.x0, q.y0, cw, ch, 30, 30, cw * z, 48);
+          const t = (await wk.recognize(n)).data.text.trim().replace(/[^\d]+$/, '');
+          if (new RegExp('^' + Receipt.NUM + '$').test(t) && Receipt.num(t)) { got.amount = Receipt.num(t); got.sure = true; got.alt = null; break; }
+        }
+      } finally { wk.terminate(); }
+    }
+    return got;
   } finally { URL.revokeObjectURL(url); }
 }
-function parseUPI(text) {
-  const t = String(text || '').trim();
-  if (/^upi:\/\//i.test(t)) {
-    const q = t.includes('?') ? t.slice(t.indexOf('?') + 1) : '';
-    const p = new URLSearchParams(q);
-    if (!p.get('pa')) return null;
-    return { pa: p.get('pa'), pn: (p.get('pn') || '').trim(), am: parseAmount(p.get('am')), tn: p.get('tn') || '', raw: q };
-  }
-  if (/^[\w.\-]{2,}@[a-z][a-z0-9.]{1,}$/i.test(t)) return { pa: t, pn: '', am: null, tn: '', raw: '' };
-  return null;
-}
-// Opens the UPI app on the payee and leaves the amount for the user to type there: an amount in the link gets locked.
-// A scanned QR is passed on exactly as it was. Only a QR that fixes its own amount brings one along.
-function upiLink(appKey, p) {
-  const app = UPI_APPS[appKey] || UPI_APPS.gpay;
-  if (new URLSearchParams(p.raw || '').get('pa')) return `${app.scheme}?${p.raw}`;
-  const q = new URLSearchParams(p.raw || '');
-  q.set('pa', p.pa);
-  if (p.pn) q.set('pn', p.pn);
-  q.set('cu', 'INR');
-  return `${app.scheme}?${q.toString().replace(/\+/g, '%20')}`;
-}
-function copyUPI(pa) { try { navigator.clipboard.writeText(pa).catch(() => {}); } catch {} }   // call straight from a tap
-const openUpiApp = key => { const app = UPI_APPS[key]; if (app && key !== 'other') setTimeout(() => { location.href = app.scheme.split('://')[0] + '://'; }, 350); };
-function openPay(prefill = null) {
-  const st = { payee: prefill, amount: prefill?.am || '', cat: null, acc: null, note: '', app: D.settings.upiApp || 'gpay', status: '' };
-  const s = openSheet({ title: 'Pay & log', left: 'Cancel', full: true });
-  const bankAcc = () => (accounts().find(a => a.type === 'bank' || a.type === 'wallet') || defaultAccount())?.id;
-  function choosePayee(p) {
-    st.payee = p; st.amount = p.am || st.amount;
-    const known = D.settings.payees.find(x => x.pa === p.pa);
-    st.cat = known?.cat || matchCategory(`${p.pn} ${p.pa}`)?.id || null;
-    st.acc = known?.acc || bankAcc();
-    if (!p.pn && known?.pn) p.pn = known.pn;
+
+function openReceipt(sharedText = null) {
+  let r = null, st = null, pic = null, busy = false, status = '';
+  const s = openSheet({ title: 'Add from payment', left: 'Cancel', full: true, onClose: () => { document.removeEventListener('paste', onPaste); dropPic(); } });
+  function dropPic() { if (pic) URL.revokeObjectURL(pic); pic = null; }
+
+  function use(result) {
+    r = result;
+    const note = r.name || '';
+    const kind = r.received ? 'income' : 'expense';
+    const before = note && [...D.entries].reverse().find(e => e.kind === kind && e.cat && cat(e.cat) && (e.note || '').toLowerCase() === note.toLowerCase());
+    const guess = matchCategory(`${note} ${r.vpa || ''}`, kind);
+    const known = guess && (guess.keywords || '').split(',').some(w => w.trim() && `${note} ${r.vpa || ''}`.toLowerCase().includes(w.trim().toLowerCase()));
+    st = { kind, amount: r.amount || '', note, date: r.date || new Date(), cat: before ? before.cat : known ? guess.id : null,
+      acc: matchAccount(r.text.replace(/\d{7,}/g, ' '))?.id };        // long IDs could contain a card's last 4 digits by chance
     draw();
   }
+  async function readFile(file) {
+    if (busy) return;
+    if (!file || !/^image\//.test(file.type || 'image/')) { status = 'That isn’t a picture. Copy or save the payment picture and try again.'; return draw(); }
+    busy = true; dropPic(); pic = URL.createObjectURL(file); status = 'Getting ready… the first time takes a little longer.'; draw();
+    try {
+      const got = await readPicture(file, p => { const el = $('#rstatus', s.body); if (el) el.textContent = `Reading the picture… ${Math.round(p * 100)}%`; });
+      busy = false; status = '';
+      if (!document.body.contains(s.el)) return;
+      use(got);
+    } catch (e) { busy = false; status = e.message || 'Couldn’t read that picture.'; draw(); }
+  }
+  function useText(t) {
+    const got = Receipt.parse(t);
+    if (!got.amount && !got.name) { status = 'Couldn’t find a payment in that. Try another picture, or type it in.'; return draw(); }
+    use(got);
+  }
+  async function paste() {
+    try {
+      if (!navigator.clipboard?.read) throw 0;
+      const items = await navigator.clipboard.read();
+      for (const it of items) { const t = it.types.find(x => x.startsWith('image/')); if (t) return readFile(await it.getType(t)); }
+      for (const it of items) if (it.types.includes('text/plain')) return useText(await (await it.getType('text/plain')).text());
+      status = 'Nothing to paste. Copy the payment picture first.';
+    } catch { status = 'Couldn’t paste. Tap “Paste” when your iPhone asks, or choose the picture from Photos.'; }
+    draw();
+  }
+  function onPaste(ev) {
+    if (r || /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) return;
+    const f = [...(ev.clipboardData?.files || [])].find(x => x.type.startsWith('image/'));
+    if (f) { ev.preventDefault(); readFile(f); }
+  }
+  document.addEventListener('paste', onPaste);
+
+  function notice() {
+    const dup = Receipt.duplicate({ ...r, amount: parseAmount(st.amount), date: st.date });
+    if (r.status === 'failed') return ['warn', 'This payment looks like it <b>failed</b>. Save it only if the money was really taken.'];
+    if (r.status === 'pending') return ['warn', 'This payment looks <b>pending</b>. You may want to wait until it’s done.'];
+    if (dup) return ['warn', dup.exact ? `You already added this payment: <b>${esc(dup.e.note || 'Entry')} ${fmt(dup.e.amount)}</b>.` : `<b>${fmt(dup.e.amount)}</b> is already logged around this time${dup.e.note ? ` as “${esc(dup.e.note)}”` : ''}. It may be the same payment.`];
+    if (!r.amount) return ['', 'Couldn’t read the amount. Please type it.'];
+    if (!r.sure) return ['', `Please check the amount against your picture.${r.alt && st.amount === r.amount ? ` <button class="chip small" id="alt">Use ${fmt(r.alt)} instead</button>` : ''}`];
+    return null;
+  }
   function draw() {
-    if (!st.payee) {
+    if (!r) {
       s.body.innerHTML = `
-        <div class="pay-hero"><div style="font-size:44px">📷</div><b>Scan a UPI QR</b><p class="hint" style="margin:4px 0 0">SpendTap logs the spend, then opens your UPI app. You type the amount there and pay.</p></div>
-        <div class="two"><button class="btn primary" id="scan">📷 Scan QR</button><button class="btn" id="photo">🖼️ QR from photo</button></div>
-        <p class="hint" id="qrstatus">${esc(st.status)}</p>
-        <h2 style="margin-left:4px">Or pay a UPI ID</h2>
-        <div style="display:flex;gap:8px"><input id="vpa" placeholder="name@okhdfcbank" autocapitalize="off" autocomplete="off"><button class="btn" id="vpago" style="width:auto;margin:0;padding:0 16px">Next</button></div>
-        ${D.settings.payees.length ? `<h2 style="margin-left:4px">Recent</h2><div class="card">${D.settings.payees.map((p, i) => `
-          <button class="row" data-payee="${i}"><div class="ico" style="background:var(--card2)">${esc(cat(p.cat)?.emoji || '🏪')}</div>
-          <div class="grow"><div class="t">${esc(p.pn || p.pa)}</div><div class="sub">${esc(p.pa)}</div></div>${GO}</button>`).join('')}</div>` : ''}`;
+        ${pic ? `<div class="rpic big"><img src="${pic}" alt="Your payment picture"></div>` : `<div class="pay-hero"><div class="rdrop">${icon('image')}<b>Add your payment picture</b><p class="hint" style="margin:4px 0 0">After you pay in Google Pay, PhonePe, Paytm or another app, tap Share there. Then copy the picture or save it.</p></div></div>`}
+        <p class="hint" id="rstatus" role="status" style="text-align:center">${esc(status)}</p>
+        ${busy ? '' : `<button class="btn primary" id="rpaste">Paste picture</button>
+        <button class="btn" id="rpick">Choose from Photos</button>
+        <button class="btn ghost" id="rtype">Type it instead</button>
+        <p class="hint" style="text-align:center">Pictures are read on your phone. They aren’t uploaded or kept.</p>
+        ${D.settings.setupDone?.share ? '' : `<div class="card" style="margin-top:14px"><button class="row" id="rsetup"><div class="grow"><div class="t">Skip the copying</div><div class="sub">Put “Log to SpendTap” in your Share menu</div></div>${GO}</button></div>`}`}`;
       return;
     }
-    const p = st.payee;
+    const n = notice(), a = parseAmount(st.amount);
     s.body.innerHTML = `
-      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center">
-        <div class="ico" style="background:var(--accent-soft)">🏪</div>
-        <div class="grow"><div class="t">${esc(p.pn || 'UPI payment')}</div><div class="sub">${esc(p.pa)}</div></div>
-        <button class="chip small" id="change">Change</button></div>
-      <div class="amount-in"><span class="cur">${esc(curSymbol())}</span><input id="amt" inputmode="decimal" placeholder="0" value="${st.amount || ''}" class="exp" autocomplete="off"></div>
-      ${p.am ? '<p class="hint" style="margin-top:-6px">Amount from the shop’s QR.</p>' : ''}
-      <div class="catgrid">${cats('expense').map(c => `<button class="cat ${st.cat === c.id ? 'on' : ''}" data-c="${c.id}" style="${st.cat === c.id ? `border-color:${c.color};background:${c.color}22` : ''}"><span class="e">${esc(c.emoji)}</span><span class="n">${esc(c.name)}</span></button>`).join('')}</div>
-      <div class="two" style="margin-top:12px">
-        <label class="field"><span>Paid from</span><select id="acc">${accounts().map(x => `<option value="${x.id}" ${x.id === st.acc ? 'selected' : ''}>${ACC_TYPES[x.type]?.icon || ''} ${esc(x.name)}</option>`).join('')}</select></label>
-        <label class="field"><span>Note</span><input id="note" value="${esc(st.note)}" placeholder="optional"></label></div>
-      <span class="hint" style="display:block;margin:0 4px 6px">Pay with</span>
-      <div class="chips">${Object.entries(UPI_APPS).map(([k, v]) => `<button class="chip ${st.app === k ? 'on' : ''}" data-app="${k}">${esc(v.name)}</button>`).join('')}</div>
-      <div id="payfoot">${payFoot()}</div>`;
+      ${n ? `<div class="banner ${n[0]}" id="rnote">${n[1]}</div>` : ''}
+      ${pic ? `<details class="rpic"><summary>Show my picture</summary><img src="${pic}" alt="Your payment picture"></details>` : ''}
+      ${st.kind === 'income' ? '<p class="hint" style="text-align:center">Money you received. It will be saved as income.</p>' : ''}
+      <div class="amount-in"><span class="cur">${esc(curSymbol())}</span><input id="amt" inputmode="decimal" placeholder="0" aria-label="Amount" value="${st.amount || ''}" class="${st.kind === 'income' ? 'inc' : 'exp'}" autocomplete="off"></div>
+      <div class="catgrid">${cats(st.kind).map(c => `<button class="cat ${st.cat === c.id ? 'on' : ''}" data-c="${c.id}" style="${st.cat === c.id ? `border-color:${c.color};background:${c.color}22` : ''}"><span class="e">${esc(c.emoji)}</span><span class="n">${esc(c.name)}</span></button>`).join('')}</div>
+      <label class="field" style="margin-top:14px"><span>${st.kind === 'income' ? 'From' : 'Paid to'}</span><input id="note" value="${esc(st.note)}" placeholder="Name or note"></label>
+      <label class="field"><span>Date & time${r.date ? '' : ' (not found, using now)'}</span><input id="date" type="datetime-local" value="${toLocalInput(st.date)}"></label>
+      <label class="field"><span>${st.kind === 'income' ? 'Into' : 'Paid from'}</span><select id="acc">${accounts().map(x => `<option value="${x.id}" ${x.id === st.acc ? 'selected' : ''}>${ACC_TYPES[x.type]?.icon || ''} ${esc(x.name)}</option>`).join('')}</select></label>
+      <button class="btn primary" id="rsave" ${a && st.cat ? '' : 'disabled'}>${saveLabel()}</button>
+      <button class="btn ghost" id="ragain">Use another picture</button>`;
   }
-  function payFoot() {
-    const p = st.payee, a = parseAmount(st.amount), app = UPI_APPS[st.app] || UPI_APPS.gpay;
-    return `<button class="btn primary" id="paynow" ${a && st.cat ? '' : 'disabled'} style="margin-top:6px">${a ? `Save ${fmt(a)} & open` : 'Open'} ${esc(app.name)}</button>
-      <p class="hint">${!a ? 'Enter the amount.' : !st.cat ? 'Pick a category.' : `SpendTap saves this spend, then opens ${st.app === 'other' ? 'your UPI app' : esc(app.name)}. ${p.am ? 'This QR sets its own amount.' : `Type ${fmt(a)} there and pay.`} When you come back we’ll ask if it went through.`}</p>`;
+  function saveLabel() { const a = parseAmount(st.amount); return !a ? 'Enter the amount' : !st.cat ? 'Pick a category to save' : `Save ${fmt(a)}`; }
+  function readFields() {
+    if (!$('#amt', s.body)) return;
+    st.amount = $('#amt', s.body).value; st.note = $('#note', s.body).value; st.acc = $('#acc', s.body).value;
+    if ($('#date', s.body).value) st.date = new Date($('#date', s.body).value);
   }
-  function read() {
-    if ($('#amt', s.body)) st.amount = $('#amt', s.body).value;
-    if ($('#acc', s.body)) st.acc = $('#acc', s.body).value;
-    if ($('#note', s.body)) st.note = $('#note', s.body).value;
-  }
-  async function scanWith(sel) {
-    pickFile(sel, async f => {
-      st.status = 'Reading the QR…'; draw();
-      try {
-        const text = await decodeQR(f);
-        const p = text && parseUPI(text);
-        if (p) return choosePayee(p);
-        st.status = text ? 'That QR isn’t a UPI payment code.' : 'Couldn’t find a QR code in that photo. Try again closer, with good light.';
-      } catch (e) { st.status = e.message; }
-      draw();
-    });
-  }
-  function scanLive() {
-    openScanner({
-      onCode: text => { const p = parseUPI(text); if (!p) return false; st.status = ''; choosePayee(p); return true; },
-      onFail: m => { st.status = m; draw(); },
-      onPhoto: () => scanWith('#file-photo'),
-    });
-  }
-  async function pay() {
-    read();
+  let saving = false;
+  async function save() {
+    readFields();
     const amount = parseAmount(st.amount);
-    if (!amount || !st.cat) return;
-    const p = st.payee;
-    const app = UPI_APPS[st.app] || UPI_APPS.gpay;
-    const e = await addEntry({ amount, kind: 'expense', cat: st.cat, acc: st.acc, note: st.note.trim() || p.pn || p.pa, source: 'upi' }, { silent: true });
-    D.settings.pendingPay = { id: e.id, amount, name: p.pn || p.pa, pa: p.pa, app: st.app, ts: Date.now() };
-    D.settings.upiApp = st.app;
-    D.settings.payees = [{ pa: p.pa, pn: p.pn, mc: new URLSearchParams(p.raw || '').get('mc') || '', cat: st.cat, acc: st.acc }, ...D.settings.payees.filter(x => x.pa !== p.pa)].slice(0, 8);
-    await saveData();
-    const link = upiLink(st.app, p);
+    if (!amount || !st.cat || saving) return;
+    saving = true;
+    const usual = D.settings.lastAccount;
+    await addEntry({ amount, kind: st.kind, cat: st.cat, acc: st.acc, note: st.note.trim(), date: st.date.toISOString(), source: 'receipt', ref: r.ref });
+    D.settings.lastAccount = usual; await saveData();
     s.close();
-    toast(`Saved ${fmt(amount)} · opening ${app.name}…`);
-    setTimeout(() => { location.href = link; }, 350);
   }
-  s.body.addEventListener('input', () => { read(); const f = $('#payfoot', s.body); if (f) f.innerHTML = payFoot(); });
+  s.body.addEventListener('input', () => { if (!r) return; readFields(); const b = $('#rsave', s.body); b.disabled = !(parseAmount(st.amount) && st.cat); b.textContent = saveLabel(); });
   s.body.addEventListener('click', ev => {
     const t = ev.target;
-    if (t.closest('#scan')) return scanLive();
-    if (t.closest('#photo')) return scanWith('#file-photo');
-    if (t.closest('#vpago')) { const p = parseUPI($('#vpa', s.body).value); if (p) choosePayee(p); else { st.status = 'Enter a UPI ID like name@okhdfcbank'; draw(); } return; }
-    const pr = t.closest('[data-payee]'); if (pr) { const x = D.settings.payees[+pr.dataset.payee]; return choosePayee({ pa: x.pa, pn: x.pn, am: null, tn: '', raw: x.mc ? 'mc=' + encodeURIComponent(x.mc) : '' }); }
-    if (t.closest('#change')) { st.payee = null; st.status = ''; return draw(); }
-    const c = t.closest('[data-c]'); if (c) { read(); st.cat = c.dataset.c; return draw(); }
-    const ap = t.closest('[data-app]'); if (ap) { read(); st.app = ap.dataset.app; return draw(); }
-    if (t.closest('#paynow')) return pay();
+    if (t.closest('#rpaste')) return paste();
+    if (t.closest('#rpick')) return pickFile('#file-photo', readFile);
+    if (t.closest('#rtype')) { s.close(); return openEditor(null); }
+    if (t.closest('#rsetup')) { s.close(); return openSetup('share'); }
+    if (t.closest('#ragain')) { r = null; st = null; dropPic(); status = ''; return draw(); }
+    if (t.closest('#alt')) { readFields(); st.amount = r.alt; r.sure = true; return draw(); }
+    const c = t.closest('[data-c]'); if (c) { readFields(); st.cat = c.dataset.c; const y = $('.sheet', s.el).scrollTop; draw(); $('.sheet', s.el).scrollTop = y; return; }
+    if (t.closest('#rsave')) return save();
   });
-  draw();
-  if (st.payee) choosePayee(st.payee);
-}
-let payAskOpen = false;
-function askPayResult() {
-  const pp = D.settings.pendingPay;
-  if (!pp || !D.entries.some(e => e.id === pp.id) || $('#lock') || payAskOpen) return;
-  payAskOpen = true;
-  const s = openSheet({ title: 'Payment check', left: 'Later', onClose: () => { payAskOpen = false; }, html: `
-    <div style="text-align:center;padding:10px 0 4px"><div style="font-size:40px">💸</div>
-    <p style="font-size:17px;margin:8px 0 2px">Did your <b>${fmt(pp.amount)}</b> payment to <b>${esc(pp.name)}</b> go through?</p>
-    <p class="hint">It’s already logged. Remove it if the payment failed or you cancelled.</p></div>
-    <button class="btn primary" id="py">✅ Yes, it’s paid</button>${pp.pa ? '<button class="btn" id="pr">It failed. Copy the UPI ID and pay again</button>' : ''}<button class="btn danger" id="pn">❌ No, remove it</button>` });
-  s.payAsk = true;
-  $('#py', s.body).onclick = async () => { D.settings.pendingPay = null; await saveData(); s.close(); render(); toast('👍 Payment confirmed'); };
-  if (pp.pa) $('#pr', s.body).onclick = async () => { copyUPI(pp.pa); pp.ts = Date.now(); await saveData(); s.close(); toast(`UPI ID copied · pay ${fmt(pp.amount)} in your UPI app`); openUpiApp(pp.app); };
-  $('#pn', s.body).onclick = async () => { const id = pp.id; D.settings.pendingPay = null; s.close(); await deleteEntry(id); toast('Removed — nothing was logged'); };
+  if (sharedText !== null) useText(sharedText); else draw();
 }
 
 /* ---------- favourites ---------- */
@@ -2650,7 +2799,7 @@ function showLock() {
   el.innerHTML = '<div id="lockpad" style="display:flex;flex-direction:column;align-items:center;gap:22px"></div><button class="mini" id="forgot" style="color:var(--link);margin-top:10px">Forgot PIN?</button>';
   document.body.appendChild(el);
   const pad = pinPad($('#lockpad', el), 'SpendTap is locked', 'Enter your 4-digit PIN', async v => {
-    if ((await hashPin(v)) === D.settings.pinHash) { el.remove(); askPayResult(); return true; }
+    if ((await hashPin(v)) === D.settings.pinHash) { el.remove(); return true; }
     pad.setSub('Wrong PIN — try again'); return false;
   });
   let armed = false;
@@ -2723,11 +2872,9 @@ const actions = {
   pnow: () => { ui.month = monthStart(new Date()); ui.anchor = new Date(); render(); },
   tag: el => { ui.search = '#' + el.dataset.id; ui.tab = 'daily'; render(); scrollTo(0, 0); },
   filters: () => { D.settings.filtersOpen = !D.settings.filtersOpen; if (!D.settings.filtersOpen) { ui.fAcc = ''; ui.fCat = ''; } saveData(); render(); },
-  pay: () => openPay(),
+  receipt: () => openReceipt(),
   fav: el => { const f = D.favs.find(x => x.id === el.dataset.id); if (f) useFav(f); },
   favs: () => openFavs(),
-  'pay-yes': async () => { D.settings.pendingPay = null; await saveData(); render(); toast('👍 Payment confirmed'); },
-  'pay-no': async () => { const id = D.settings.pendingPay?.id; D.settings.pendingPay = null; if (id) await deleteEntry(id); toast('Removed'); },
   'rec-add': async el => { const r = D.recurring.find(x => x.id === el.dataset.id); if (!r) return; pushEntry(recurringData(r, r.next)); r.next = nextDate(r.next, r.freq, r.day); await saveData(); render(); toast(`Added ${fmt(r.amount)}`); },
   'rec-skip': async el => { const r = D.recurring.find(x => x.id === el.dataset.id); if (!r) return; r.next = nextDate(r.next, r.freq, r.day); await saveData(); render(); },
   'rec-edit': el => editRecurring(D.recurring.find(x => x.id === el.dataset.id)),
@@ -2774,8 +2921,6 @@ document.addEventListener('visibilitychange', async () => {
   if (D.settings.pinHash && hiddenAt && Date.now() - hiddenAt >= (D.settings.lockAfter ?? 1) * 60000) showLock();
   await processRecurring();
   render();
-  const pp = D.settings.pendingPay;
-  if (pp && Date.now() - pp.ts > 2500 && Date.now() - pp.ts < 2 * 3600e3) askPayResult();
 });
 
 /* ------------------------------ Start ---------------------------- */
@@ -2787,8 +2932,6 @@ document.addEventListener('visibilitychange', async () => {
   await processRecurring();
   render();
   await handleLink();
-  const pp = D.settings.pendingPay;
-  if (pp && Date.now() - pp.ts < 2 * 3600e3) askPayResult();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
