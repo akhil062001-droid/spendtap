@@ -1855,6 +1855,11 @@ function upiLink(appKey, p, amount, note = '') {
   if (!q.get('tn') && note) q.set('tn', note.slice(0, 50));
   return `${app.scheme}?${q.toString().replace(/\+/g, '%20')}`;
 }
+// Shop QRs carry a business code (mc). Personal UPI IDs don't, and UPI apps often refuse those when opened
+// from a link, with a misleading "exceeded the bank limit" message. For them we copy the ID and just open the app.
+const isShop = p => { const mc = new URLSearchParams(p.raw || '').get('mc'); return !!mc && !/^0+$/.test(mc); };
+function copyUPI(pa) { try { navigator.clipboard.writeText(pa).catch(() => {}); } catch {} }   // call straight from a tap
+const openUpiApp = key => { const app = UPI_APPS[key]; if (app && key !== 'other') setTimeout(() => { location.href = app.scheme.split('://')[0] + '://'; }, 350); };
 function openPay(prefill = null) {
   const st = { payee: prefill, amount: prefill?.am || '', cat: null, acc: null, note: '', app: D.settings.upiApp || 'gpay', status: '' };
   const s = openSheet({ title: 'Pay & log', left: 'Cancel', full: true });
@@ -1881,8 +1886,6 @@ function openPay(prefill = null) {
       return;
     }
     const p = st.payee;
-    const a = parseAmount(st.amount);
-    const app = UPI_APPS[st.app] || UPI_APPS.gpay;
     s.body.innerHTML = `
       <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center">
         <div class="ico" style="background:var(--accent-soft)">🏪</div>
@@ -1896,8 +1899,18 @@ function openPay(prefill = null) {
         <label class="field"><span>Note</span><input id="note" value="${esc(st.note)}" placeholder="optional"></label></div>
       <span class="hint" style="display:block;margin:0 4px 6px">Pay with</span>
       <div class="chips">${Object.entries(UPI_APPS).map(([k, v]) => `<button class="chip ${st.app === k ? 'on' : ''}" data-app="${k}">${esc(v.name)}</button>`).join('')}</div>
-      <button class="btn primary" id="paynow" ${a && st.cat ? '' : 'disabled'} style="margin-top:6px">Pay ${a ? fmt(a) : ''} with ${esc(app.name)}</button>
-      <p class="hint">${!a ? 'Enter the amount.' : !st.cat ? 'Pick a category.' : `SpendTap saves this spend, then opens ${esc(app.name)}. Enter your UPI PIN there. When you come back we’ll ask if it went through.`}</p>`;
+      <div id="payfoot">${payFoot()}</div>`;
+  }
+  function payFoot() {
+    const p = st.payee, a = parseAmount(st.amount), app = UPI_APPS[st.app] || UPI_APPS.gpay;
+    return `<button class="btn primary" id="paynow" ${a && st.cat ? '' : 'disabled'} style="margin-top:6px">${esc(payLabel(a))}</button>
+      <p class="hint">${!a ? 'Enter the amount.' : !st.cat ? 'Pick a category.' : isShop(p) ? `SpendTap saves this spend, then opens ${esc(app.name)}. Enter your UPI PIN there. When you come back we’ll ask if it went through.`
+        : `SpendTap saves this spend and copies the UPI ID. In ${st.app === 'other' ? 'your UPI app' : esc(app.name)}, choose to pay a UPI ID, paste it, and type ${fmt(a)}. You can change the amount there.`}</p>`;
+  }
+  function payLabel(a) {
+    const name = (UPI_APPS[st.app] || UPI_APPS.gpay).name;
+    if (isShop(st.payee)) return `Pay ${a ? fmt(a) : ''} with ${name}`;
+    return st.app === 'other' ? 'Save & copy UPI ID' : `Copy UPI ID & open ${name}`;
   }
   function read() {
     if ($('#amt', s.body)) st.amount = $('#amt', s.body).value;
@@ -1916,33 +1929,35 @@ function openPay(prefill = null) {
       draw();
     });
   }
-  async function pay() {
+  async function pay(direct) {
     read();
     const amount = parseAmount(st.amount);
     if (!amount || !st.cat) return;
     const p = st.payee;
     const app = UPI_APPS[st.app] || UPI_APPS.gpay;
+    if (!direct) copyUPI(p.pa);
     const e = await addEntry({ amount, kind: 'expense', cat: st.cat, acc: st.acc, note: st.note.trim() || p.pn || p.pa, source: 'upi' }, { silent: true });
-    D.settings.pendingPay = { id: e.id, amount, name: p.pn || p.pa, ts: Date.now() };
+    D.settings.pendingPay = { id: e.id, amount, name: p.pn || p.pa, pa: p.pa, app: st.app, ts: Date.now() };
     D.settings.upiApp = st.app;
-    D.settings.payees = [{ pa: p.pa, pn: p.pn, cat: st.cat, acc: st.acc }, ...D.settings.payees.filter(x => x.pa !== p.pa)].slice(0, 8);
+    D.settings.payees = [{ pa: p.pa, pn: p.pn, mc: new URLSearchParams(p.raw || '').get('mc') || '', cat: st.cat, acc: st.acc }, ...D.settings.payees.filter(x => x.pa !== p.pa)].slice(0, 8);
     await saveData();
     const link = upiLink(st.app, p, amount, st.note.trim());
     s.close();
+    if (!direct) { toast(`Saved ${fmt(amount)} · UPI ID copied`); return openUpiApp(st.app); }
     toast(`Saved ${fmt(amount)} · opening ${app.name}…`);
     setTimeout(() => { location.href = link; }, 350);
   }
-  s.body.addEventListener('input', () => { read(); const b = $('#paynow', s.body); if (b) { const a = parseAmount(st.amount); b.disabled = !(a && st.cat); b.textContent = `Pay ${a ? fmt(a) : ''} with ${(UPI_APPS[st.app] || UPI_APPS.gpay).name}`; } });
+  s.body.addEventListener('input', () => { read(); const f = $('#payfoot', s.body); if (f) f.innerHTML = payFoot(); });
   s.body.addEventListener('click', ev => {
     const t = ev.target;
     if (t.closest('#scan')) return scanWith('#file-camera');
     if (t.closest('#photo')) return scanWith('#file-photo');
     if (t.closest('#vpago')) { const p = parseUPI($('#vpa', s.body).value); if (p) choosePayee(p); else { st.status = 'Enter a UPI ID like name@okhdfcbank'; draw(); } return; }
-    const pr = t.closest('[data-payee]'); if (pr) { const x = D.settings.payees[+pr.dataset.payee]; return choosePayee({ pa: x.pa, pn: x.pn, am: null, tn: '', raw: '' }); }
+    const pr = t.closest('[data-payee]'); if (pr) { const x = D.settings.payees[+pr.dataset.payee]; return choosePayee({ pa: x.pa, pn: x.pn, am: null, tn: '', raw: x.mc ? 'mc=' + encodeURIComponent(x.mc) : '' }); }
     if (t.closest('#change')) { st.payee = null; st.status = ''; return draw(); }
     const c = t.closest('[data-c]'); if (c) { read(); st.cat = c.dataset.c; return draw(); }
     const ap = t.closest('[data-app]'); if (ap) { read(); st.app = ap.dataset.app; return draw(); }
-    if (t.closest('#paynow')) return pay();
+    if (t.closest('#paynow')) return pay(isShop(st.payee));
   });
   draw();
   if (st.payee) choosePayee(st.payee);
@@ -1956,9 +1971,10 @@ function askPayResult() {
     <div style="text-align:center;padding:10px 0 4px"><div style="font-size:40px">💸</div>
     <p style="font-size:17px;margin:8px 0 2px">Did your <b>${fmt(pp.amount)}</b> payment to <b>${esc(pp.name)}</b> go through?</p>
     <p class="hint">It’s already logged. Remove it if the payment failed or you cancelled.</p></div>
-    <button class="btn primary" id="py">✅ Yes, it’s paid</button><button class="btn danger" id="pn">❌ No, remove it</button>` });
+    <button class="btn primary" id="py">✅ Yes, it’s paid</button>${pp.pa ? '<button class="btn" id="pr">It failed. Copy the UPI ID and pay again</button>' : ''}<button class="btn danger" id="pn">❌ No, remove it</button>` });
   s.payAsk = true;
   $('#py', s.body).onclick = async () => { D.settings.pendingPay = null; await saveData(); s.close(); render(); toast('👍 Payment confirmed'); };
+  if (pp.pa) $('#pr', s.body).onclick = async () => { copyUPI(pp.pa); pp.ts = Date.now(); await saveData(); s.close(); toast(`UPI ID copied · pay ${fmt(pp.amount)} in your UPI app`); openUpiApp(pp.app); };
   $('#pn', s.body).onclick = async () => { const id = pp.id; D.settings.pendingPay = null; s.close(); await deleteEntry(id); toast('Removed — nothing was logged'); };
 }
 
