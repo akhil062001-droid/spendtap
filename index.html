@@ -105,7 +105,7 @@ h2{font-size:15px;font-weight:650;color:var(--text);margin:26px 6px 10px}
 .chip.pay svg.i{width:17px;height:17px}
 .chip.ghost{color:var(--muted)}
 .chip.small{font-size:13px;font-weight:600;padding:7px 12px}
-.quick3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.quick3{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
 .quick3 button{background:var(--card);border-radius:20px;padding:11px 4px 10px;min-height:70px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em;text-align:center}
 .quick3 .pay{background:var(--solid);color:var(--on-solid)}
 .chip.withi{display:inline-flex;align-items:center;gap:7px}
@@ -619,14 +619,13 @@ const SMS = {
     if (sameDay(day, now)) return now;
     day.setHours(12); return day;
   },
-  // What a bank message says. loose = copied by hand, so a number on its own is fine too.
-  read(raw, loose = false) {
+  // What a bank message says.
+  read(raw) {
     const text = String(raw || '').replace(/\r/g, '').replace(/[\u00a0\u202f]/g, ' ').trim(), t = text.replace(/[ \t]+/g, ' ');
     if (/\botp(?: is|:)\s*\d|\d{4,8} is\b[^.]{0,40}\botp\b|\botp for\b/i.test(t)) return null;
     const out = /\b(debited|spent|sent|withdrawn|paid|purchase|txn of|dr)\b/i.test(t), back = /\b(refund(?:ed)?|reversed)\b/i.test(t), inn = /\b(credited|received)\b/i.test(t);
-    let amount = this.amount(t);
-    if (loose && !amount) { const m = t.match(new RegExp(`^\\D{0,20}?${this.NUM}\\D{0,12}$`)); amount = m ? this.num(m[1]) : null; }
-    if (!amount || (!loose && !out && !inn && !back)) return null;
+    const amount = this.amount(t);
+    if (!amount || (!out && !inn && !back)) return null;
     const status = /\b(failed|declined|unsuccessful|insufficient|could not|not been debited|not debited)\b/i.test(t) ? 'failed'
       : /\b(will be|to be|shall be|would be) (?:auto[- ]?)?debited|\b(requested|request from|scheduled)\b/i.test(t) ? 'pending' : 'ok';
     const ref = (t.match(/\b(?:ref(?:no|erence)?|utr|rrn)\b[^\d\n]{0,14}(\d{9,14})(?!\d)/i) || t.match(/\bupi(?:\/p2[ma])?[^\da-z\n]{0,4}(\d{12})(?!\d)/i) || [])[1] || null;
@@ -764,11 +763,6 @@ async function deleteEntry(id) {
   render();
 }
 
-function recentDuplicate(amount, minutes = 10) {
-  const since = Date.now() - minutes * 60000;
-  return D.entries.find(e => e.amount === amount && (e.ts || new Date(e.date).getTime()) >= since);
-}
-
 /* -------------------- Links from Siri / Back Tap / SMS ------------ */
 function markUsed(key) {
   D.settings.usage = D.settings.usage || {};
@@ -796,15 +790,14 @@ async function handleLink() {
     try { text = decodeURIComponent(text); } catch { /* sent as plain text */ }
     if (!/\s/.test(text)) text = text.replace(/\+/g, ' ');
     const test = p.get('test') === '1';
-    if (!text.trim() || /^(message|shortcut input|url encoded text)$/i.test(text.trim())) { render(); return openReceipt(null, 'The shortcut opened SpendTap but didn’t send the message. Copy the SMS and paste it here.'); }
+    if (!text.trim() || /^(message|shortcut input|url encoded text)$/i.test(text.trim())) { render(); return toast('The shortcut opened SpendTap but didn’t send the SMS text, so nothing was saved.', [], 8000); }
     if (!test) { markUsed('sms'); await saveData(); }
     const got = SMS.read(text);
-    if (!got) { render(); return /\b(debited|spent|withdrawn)\b/i.test(text) && !/\botp\b/i.test(text) ? openReceipt(null, 'Couldn’t find the amount in this message. Check it below.', text) : toast('That message doesn’t look like a spend, so nothing was saved.'); }
+    if (!got) { render(); return toast(/\b(debited|spent|withdrawn)\b/i.test(text) && !/\botp\b/i.test(text) ? 'Couldn’t find the amount in that SMS, so nothing was saved.' : 'That message doesn’t look like a spend, so nothing was saved.'); }
     if (got.received || got.status !== 'ok') { render(); return got.status === 'ok' ? toast('That’s money you received, so it wasn’t added as a spend.') : toast('That payment didn’t go through yet, so nothing was saved.'); }
-    const c = matchCategory(`${got.name} ${got.vpa || ''} ${text}`), a = matchAccount(text), dup = got.ref && D.entries.find(e => e.ref === got.ref) || recentDuplicate(got.amount);
-    const doAdd = () => addEntry({ amount: got.amount, kind: 'expense', cat: c?.id, acc: a?.id, note: got.name || 'Bank SMS', date: (got.date || new Date()).toISOString(), source: 'sms', ref: got.ref });
-    if (dup) { render(); return toast(`${fmt(got.amount)} was already logged.`, [{ label: 'Add anyway', fn: doAdd }], 8000); }
-    return doAdd();
+    const c = matchCategory(`${got.name} ${got.vpa || ''} ${text}`), a = matchAccount(text);
+    // every bank SMS is added, even when the amount is the same as the last one
+    return addEntry({ amount: got.amount, kind: 'expense', cat: c?.id, acc: a?.id, note: got.name || 'Bank SMS', date: (got.date || new Date()).toISOString(), source: 'sms', ref: got.ref });
   }
 
   if (p.has('receipt')) {   // text of a payment picture, sent by the Share menu shortcut
@@ -1675,12 +1668,15 @@ async function restore(data, replace) {
 }
 
 /* Quick logging: status, checklist, AI prompts, manual steps, tests */
-function appURL() { return location.origin + location.pathname; }
+function appURL() {   // never put a test address in a copied prompt
+  if (/^(localhost|127\.|\[)/.test(location.hostname)) return 'https://akhil062001-droid.github.io/spendtap/';
+  return location.origin + location.pathname.replace(/index\.html$/, '');
+}
 
 const SETUP_ITEMS = [
   { key: 'siri', icon: '🎙️', title: 'Hey Siri, add expense', what: 'Say it, answer amount → category → note → account. Saved without opening anything.' },
   { key: 'backtap', icon: '👆', title: 'Back Tap', what: 'Double-tap the back of your iPhone to open the Add screen.' },
-  { key: 'sms', icon: '💬', title: 'Bank SMS auto-log', what: 'Easiest: copy the SMS, then tap Paste SMS on Home. Or let an automation add it for you.' },
+  { key: 'sms', icon: '💬', title: 'Bank SMS auto-log', what: 'Every “debited” SMS is added by itself with the amount, shop, category and account.' },
   { key: 'reminder', icon: '⏰', title: 'Nightly reminder', what: 'A 9 PM nudge to log anything you missed. One tap opens the Add screen.' },
   { key: 'share', icon: '🧾', title: 'Share a payment', what: 'After paying in any UPI app, tap Share › Log to SpendTap. The amount, name and date are filled in for you to check.' },
 ];
@@ -1735,11 +1731,37 @@ function setupPrompts() {
 8. Open this URL in Safari, putting the number from step 1 in place of AMOUNT, the URL-encoded text from step 3 in place of CATEGORY, the URL-encoded text from step 5 in place of NOTE, and the URL-encoded text from step 7 in place of ACCOUNT:
 ${base}#add&save=1&amount=AMOUNT&cat=CATEGORY&note=NOTE&acc=ACCOUNT`,
     backtap: `Name this shortcut "Quick add". Open this URL in Safari: ${base}#add`,
-    sms: `Create an automation called "Log bank SMS". When I receive a message that contains "debited", from any sender, do these 2 actions:
-1. URL Encode: encode the Content of the received message (the message text only, not the sender).
-2. Open URLs: open the address below, with the URL Encoded Text from action 1 added straight after the = sign.
-${base}#sms=
-Do not use AI, do not ask me anything, and do not show a menu or a notification.`,
+    sms: `The shortcut must process the actual incoming bank SMS notification and send it to SpendTap.
+
+Actions in this exact order:
+
+1. Get the incoming notification from Shortcut Input.
+2. Extract the notification’s Body (actual SMS message text). Do not use the notification title or sender name.
+3. URL Encode the complete SMS body using UTF-8.
+4. Create a Text action containing this URL:
+    ${base}#sms=
+    Append the URL Encoded Text variable immediately after #sms=.
+5. Open the resulting URL in Safari.
+
+Important requirements:
+
+* Never use manually entered text.
+* Never use sample or hardcoded SMS content.
+* Preserve the complete SMS, including amount, merchant, date and transaction details.
+* Correctly URL-encode spaces, currency symbols, punctuation and special characters.
+* Do not remove or modify the amount.
+* Do not copy anything to the clipboard.
+* Do not ask for confirmation.
+* Do not create duplicate shortcuts.
+* Name the shortcut exactly Log bank SMS.
+
+The shortcut must work with the Personal Automation trigger:
+
+* When I receive a notification from Messages.
+* Message contains debited.
+* Run Immediately.
+
+Ensure the actual notification Body is passed to the URL Encode action, and the encoded result is passed to the SpendTap URL.`,
     reminder: `Name this shortcut "Spend reminder". Run it automatically every day at 9:00 PM.
 1. Show a menu with the prompt "Did you log all today's spends? 💸" with options "Add now" and "All done".
 2. If I choose "Add now", open this URL in Safari: ${base}#add&from=reminder
@@ -1780,7 +1802,7 @@ function openSetup(jumpTo = null) {
   const AFTER = {
     siri: 'Then say “Hey Siri, add expense”. That’s it.',
     backtap: 'Then: Settings › Accessibility › Touch › Back Tap › Double Tap › choose “Quick add”.',
-    sms: 'Then: Shortcuts › Automation › + › Message › Message Contains “debited” › Run Immediately › Next › choose “Log bank SMS”. Do the same for “spent” and “sent Rs”.',
+    sms: 'Then: Shortcuts › Automation › + › Message › Message Contains “debited” › Run Immediately › Next › choose “Log bank SMS”.',
     reminder: 'Then: Shortcuts › Automation › + › Time of Day › 9:00 PM, Daily › Run Immediately › Next › choose “Spend reminder”.',
   };
   const avail = {};
@@ -1818,8 +1840,7 @@ function openSetup(jumpTo = null) {
           <li>Name it <b>Quick add</b>, then set it in Back Tap as above.</li>
         </ol>`)}
 
-      ${section(SETUP_ITEMS[2], `<p class="mini">Make 3 copies of the automation: for <b>debited</b>, <b>spent</b> and <b>sent Rs</b>. Put your card/account last 4 digits in <b>Accounts › Edit › Bank SMS match</b> so spends land in the right account.</p>
-        <button class="btn primary" id="trysms">Paste an SMS now</button>
+      ${section(SETUP_ITEMS[2], `<p class="mini">Make only <b>one</b> automation, for <b>debited</b>. Two would add the same SMS twice. Put your card/account last 4 digits in <b>Accounts › Edit › Bank SMS match</b> so spends land in the right account.</p>
         <button class="btn" id="testsms">🧪 Test with a sample SMS (you can Undo)</button>`, `
         <ol class="steps mini">
           <li>Shortcuts › <b>+</b> › search <b>Automation</b> › <b>Message</b>. On older iOS: <b>Automation</b> tab › <b>+</b> › <b>Message</b>.</li>
@@ -1864,7 +1885,6 @@ function openSetup(jumpTo = null) {
       s.close();
       return openReceipt(`To Ravi Tea Stall\n₹120\nCompleted\n${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`);
     }
-    if (ev.target.closest('#trysms')) { s.close(); return openReceipt(null, ''); }
     if (ev.target.closest('#testsms')) {
       s.close();
       location.hash = 'test=1&sms=' + encodeURIComponent('Dear UPI user A/C X1234 debited by 250.00 on date ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).replace(/ /g, '') + ' trf to SWIGGY Refno ' + Date.now().toString().slice(-12));
@@ -2103,7 +2123,6 @@ function noticeCard(all) {
 function quickRow() {
   return `<div class="quick3">
     <button class="pay" data-a="receipt">${icon('image')}Payment picture</button>
-    <button data-a="paste-sms">${icon('chat')}Paste SMS</button>
     <button data-a="favs">${icon('star')}Favourites</button></div>`;
 }
 function loadScript(src, test) {
@@ -2335,10 +2354,9 @@ async function readPicture(file, onProgress) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-function openReceipt(sharedText = null, sms = null, smsText = '') {   // sms: a message to show (or '') = bank SMS instead of a picture
-  const isSms = sms !== null;
-  let r = null, st = null, pic = null, busy = false, status = sms || '';
-  const s = openSheet({ title: isSms ? 'Add from SMS' : 'Add from payment', left: 'Cancel', full: true, onClose: () => { document.removeEventListener('paste', onPaste); dropPic(); } });
+function openReceipt(sharedText = null) {
+  let r = null, st = null, pic = null, busy = false, status = '';
+  const s = openSheet({ title: 'Add from payment', left: 'Cancel', full: true, onClose: () => { document.removeEventListener('paste', onPaste); dropPic(); } });
   function dropPic() { if (pic) URL.revokeObjectURL(pic); pic = null; }
 
   function use(result) {
@@ -2362,18 +2380,6 @@ function openReceipt(sharedText = null, sms = null, smsText = '') {   // sms: a 
       if (!document.body.contains(s.el)) return;
       use(got);
     } catch (e) { busy = false; status = e.message || 'Couldn’t read that picture.'; draw(); }
-  }
-  function useSms(t) {
-    smsText = t;
-    const got = SMS.read(t, true);
-    if (got) return use(got);
-    status = t.trim() ? 'Couldn’t find an amount in that. Copy the whole bank message and try again.' : 'Copy the bank message first, then come back here.';
-    draw();
-  }
-  async function pasteSms() {
-    let t;
-    try { t = await navigator.clipboard.readText(); } catch { status = 'Tap “Paste” when your iPhone asks. Or hold in the box below and choose Paste.'; return draw(); }
-    if (document.body.contains(s.el)) useSms(t);
   }
   function useText(t) {
     const got = Receipt.parse(t);
@@ -2407,14 +2413,6 @@ function openReceipt(sharedText = null, sms = null, smsText = '') {   // sms: a 
     return null;
   }
   function draw() {
-    if (!r && isSms) {
-      s.body.innerHTML = `<p class="hint" id="rstatus" role="status">${esc(status || 'In Messages, hold the bank SMS and tap Copy. Then tap Paste SMS here.')}</p>
-        <button class="btn primary" id="spaste">Paste SMS</button>
-        <label class="field" style="margin-top:16px"><span>Or paste or type it here</span><textarea id="stext" rows="5" placeholder="A/c X1234 debited by 100.00 trf to…">${esc(smsText)}</textarea></label>
-        <button class="btn" id="suse">Read this message</button>
-        <p class="hint">You can also copy just the amount, like 100.00. Messages are read on your phone and aren’t kept.</p>`;
-      return;
-    }
     if (!r) {
       s.body.innerHTML = `
         ${pic ? `<div class="rpic big"><img src="${pic}" alt="Your payment picture"></div>` : `<div class="pay-hero"><div class="rdrop">${icon('image')}<b>Add your payment picture</b><p class="hint" style="margin:4px 0 0">After you pay in Google Pay, PhonePe, Paytm or another app, tap Share there. Then copy the picture or save it.</p></div></div>`}
@@ -2437,7 +2435,7 @@ function openReceipt(sharedText = null, sms = null, smsText = '') {   // sms: a 
       <label class="field"><span>Date & time${r.date ? '' : ' (not found, using now)'}</span><input id="date" type="datetime-local" value="${toLocalInput(st.date)}"></label>
       <label class="field"><span>${st.kind === 'income' ? 'Into' : 'Paid from'}</span><select id="acc">${accounts().map(x => `<option value="${x.id}" ${x.id === st.acc ? 'selected' : ''}>${ACC_TYPES[x.type]?.icon || ''} ${esc(x.name)}</option>`).join('')}</select></label>
       <button class="btn primary" id="rsave" ${a && st.cat ? '' : 'disabled'}>${saveLabel()}</button>
-      <button class="btn ghost" id="ragain">${isSms ? 'Use another SMS' : 'Use another picture'}</button>`;
+      <button class="btn ghost" id="ragain">Use another picture</button>`;
   }
   function saveLabel() { const a = parseAmount(st.amount); return !a ? 'Enter the amount' : !st.cat ? 'Pick a category to save' : `Save ${fmt(a)}`; }
   function readFields() {
@@ -2452,26 +2450,23 @@ function openReceipt(sharedText = null, sms = null, smsText = '') {   // sms: a 
     if (!amount || !st.cat || saving) return;
     saving = true;
     const usual = D.settings.lastAccount;
-    await addEntry({ amount, kind: st.kind, cat: st.cat, acc: st.acc, note: st.note.trim(), date: st.date.toISOString(), source: isSms ? 'sms' : 'receipt', ref: r.ref });
+    await addEntry({ amount, kind: st.kind, cat: st.cat, acc: st.acc, note: st.note.trim(), date: st.date.toISOString(), source: 'receipt', ref: r.ref });
     D.settings.lastAccount = usual; await saveData();
     s.close();
   }
   s.body.addEventListener('input', () => { if (!r) return; readFields(); const b = $('#rsave', s.body); b.disabled = !(parseAmount(st.amount) && st.cat); b.textContent = saveLabel(); });
   s.body.addEventListener('click', ev => {
     const t = ev.target;
-    if (t.closest('#spaste')) return pasteSms();
-    if (t.closest('#suse')) return useSms($('#stext', s.body).value);
     if (t.closest('#rpaste')) return paste();
     if (t.closest('#rpick')) return pickFile('#file-photo', readFile);
     if (t.closest('#rtype')) { s.close(); return openEditor(null); }
     if (t.closest('#rsetup')) { s.close(); return openSetup('share'); }
-    if (t.closest('#ragain')) { r = null; st = null; dropPic(); status = ''; smsText = ''; return draw(); }
+    if (t.closest('#ragain')) { r = null; st = null; dropPic(); status = ''; return draw(); }
     if (t.closest('#alt')) { readFields(); st.amount = r.alt; r.sure = true; return draw(); }
     const c = t.closest('[data-c]'); if (c) { readFields(); st.cat = c.dataset.c; const y = $('.sheet', s.el).scrollTop; draw(); $('.sheet', s.el).scrollTop = y; return; }
     if (t.closest('#rsave')) return save();
   });
   if (sharedText !== null) useText(sharedText); else draw();
-  if (isSms && !sms) pasteSms();      // opened from the Paste SMS button: ask for the clipboard straight away
 }
 
 /* ---------- favourites ---------- */
@@ -3516,7 +3511,6 @@ const actions = {
   filters: () => openFilters(),
   pickmonth: () => pickMonth(),
   receipt: () => openReceipt(),
-  'paste-sms': () => openReceipt(null, ''),
   favs: () => openFavs(),
   'rec-add': async el => { const r = D.recurring.find(x => x.id === el.dataset.id); if (!r) return; pushEntry(recurringData(r, r.next)); r.next = nextDate(r.next, r.freq, r.day); await saveData(); render(); toast(`Added ${fmt(r.amount)}`); },
   'rec-skip': async el => { const r = D.recurring.find(x => x.id === el.dataset.id); if (!r) return; r.next = nextDate(r.next, r.freq, r.day); await saveData(); render(); },
